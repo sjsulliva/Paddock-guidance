@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Paddock Guide">
+<title>Paddock Guide</title>
+<meta name="claude:search" content="A GPS guidance app for driving a tractor in a paddock. Record the boundary by driving a lap, enter the implement width, then follow parallel passes with a lightbar and a map that paints coverage. Like an entry-level farm guidance display or lightbar.">
+<style>
+/* VOICE: a farm guidance display, plain, bold, readable in sun with gloves on
+   IDEA: the in-cab lightbar and screen of a tractor guidance kit
+   PICTURE: the live paddock map with passes, coverage and the tractor
+   COLOUR/TYPE: paddock green, safety yellow marker, red for off-line; system sans, tabular numbers
+   LAYOUT: lightbar top, map fills, stats and big controls at thumb height */
+:root{color-scheme:light dark;--bg:light-dark(#eef0e6,#0f120d);--panel:light-dark(#fff,#1a1f17);--ink:light-dark(#151a12,#eef2e6);--mute:light-dark(#5d6656,#9aa38f);--line:light-dark(#d3d8c8,#2c3427);--grn:#2f8a3a;--sig:#ffd000;--bad:#e0442b;--amb:#f39a1e}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums}
+button,input,select{font:inherit;color:inherit}
+button{min-height:44px;border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:0 12px;font-weight:600;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--sig);outline-offset:1px}
+button.pri{background:var(--grn);border-color:var(--grn);color:#fff}
+button.warn{color:var(--bad)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#app{display:grid;grid-template-rows:auto 1fr auto;height:100dvh}
+.top{display:flex;align-items:center;gap:10px;padding:calc(env(safe-area-inset-top) + 6px) 12px 6px;background:var(--panel);border-bottom:1px solid var(--line)}
+.top b{font-size:17px;white-space:nowrap}
+#fname{flex:1;color:var(--mute);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip{border-radius:999px;font-size:14px;min-height:36px;white-space:nowrap}
+.chip.ok{background:#1f7a34;color:#fff;border-color:#1f7a34}.chip.mid{background:var(--amb);color:#111;border-color:var(--amb)}.chip.bad{background:var(--bad);color:#fff;border-color:var(--bad)}
+main{position:relative;overflow:hidden}
+.tab{display:none;height:100%}
+#t-drive.on{display:flex;flex-direction:column}
+#t-field.on,#t-setup.on{display:block;overflow-y:auto;padding:14px 14px 30px}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);background:var(--panel);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+.tabs button{border:0;border-radius:0;background:none;min-height:52px;color:var(--mute)}
+.tabs button.on{color:var(--ink);box-shadow:inset 0 3px 0 var(--grn)}
+</style>
+<div id="app">
+<header class="top"><b>Paddock Guide</b><span id="fname"></span><button id="gps" class="chip">Start GPS</button></header>
+<main>
+
+<style>
+.lb{background:#111511;color:#f2f5ec;padding:8px 10px 10px}
+.leds{display:grid;grid-template-columns:repeat(21,1fr);gap:3px;height:22px}
+.leds i{border-radius:3px;background:#2a3028}
+.leds i.g{background:#38d15a;box-shadow:0 0 10px #38d15a}.leds i.a{background:var(--amb)}.leds i.r{background:var(--bad)}
+.lbrow{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-top:6px}
+#steer{font-size:clamp(22px,6.5vw,34px);font-weight:800;line-height:1.05;white-space:nowrap}
+#pass{font-size:15px;color:#b9c2ae;white-space:nowrap}
+.recp{background:#3a1410;color:#fff;padding:10px 12px;display:grid;gap:8px}
+.recp .row{display:flex;gap:14px;flex-wrap:wrap;font-size:15px}.recp .row b{font-size:20px}
+.recp .btns{display:flex;gap:8px;flex-wrap:wrap}.recp button{background:#ffffff1a;border-color:#ffffff33;color:#fff}
+.mapw{position:relative;flex:1;min-height:180px;touch-action:none}
+#map{position:absolute;inset:0;width:100%;height:100%;display:block}
+.mapbtns{position:absolute;right:8px;top:8px;display:grid;gap:6px}
+.mapbtns button{min-width:44px;font-size:14px;background:color-mix(in srgb,var(--panel) 88%,transparent)}
+.mapbtns button.on{background:var(--sig);color:#111;border-color:var(--sig)}
+.simc{position:absolute;left:8px;bottom:8px;right:64px;display:flex;align-items:center;gap:8px;background:color-mix(in srgb,var(--panel) 90%,transparent);border:1px solid var(--line);border-radius:12px;padding:6px}
+.simc button{min-width:56px;font-size:20px;user-select:none;-webkit-user-select:none;touch-action:none}
+.simc input{flex:1}.simc span{font-size:13px;white-space:nowrap}
+.stats{display:grid;grid-template-columns:repeat(5,1fr);background:var(--panel);border-top:1px solid var(--line)}
+.stats div{padding:6px 4px;text-align:center;border-right:1px solid var(--line)}.stats div:last-child{border:0}
+.stats small{display:block;font-size:12px;color:var(--mute)}.stats b{font-size:17px;white-space:nowrap}
+.ctl{display:grid;grid-template-columns:2.4fr 1fr 1fr 1fr 1fr;gap:6px;padding:8px;background:var(--panel)}
+.ctl button{min-height:54px;padding:0 6px;font-size:15px}
+.imp{line-height:1.1}.imp.dn{background:var(--grn);border-color:var(--grn);color:#fff}
+#toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 60px);transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:10px;font-size:15px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw;text-align:center;z-index:9}
+#toast.on{opacity:1}
+</style>
+<section id="t-drive" class="tab on">
+  <div id="lb" class="lb"><div class="leds" id="leds"></div><div class="lbrow"><span id="steer">No guidance line</span><span id="pass"></span></div></div>
+  <div id="recp" class="recp" hidden>
+    <div class="row"><span>Recording boundary</span><span><b id="rDist">0</b> m</span><span><b id="rPts">0</b> pts</span><span>to start <b id="rStart">–</b> m</span></div>
+    <div class="btns"><button id="rPause">Pause</button><button id="rFin" class="pri">Finish and save</button><button id="rCan">Cancel</button></div>
+  </div>
+  <div class="mapw" id="mapw"><canvas id="map"></canvas>
+    <div class="mapbtns"><button id="bFollow" class="on">Follow</button><button id="bHup">N up</button><button id="bFit">Fit</button><button id="bIn" aria-label="Zoom in">+</button><button id="bOut" aria-label="Zoom out">−</button></div>
+    <div class="simc" id="simc" hidden><button id="sL" aria-label="Steer left">◀</button><input type="range" id="sV" min="0" max="15" step="0.5" value="0" aria-label="Simulated speed"><span id="sVt">0 km/h</span><button id="sR" aria-label="Steer right">▶</button></div>
+  </div>
+  <div class="stats"><div><small>Speed</small><b id="stSpd">–</b></div><div><small>Pass</small><b id="stPass">–</b></div><div><small>Covered</small><b id="stCov">–</b></div><div><small>Done ha</small><b id="stDone">–</b></div><div><small>Left</small><b id="stLeft">–</b></div></div>
+  <div class="ctl"><button id="bImp" class="imp">Implement up<br><small>tap to lower</small></button><button id="bA">Set A</button><button id="bB">Set B</button><button id="nL" aria-label="Shift line left">◀ shift</button><button id="nR" aria-label="Shift line right">shift ▶</button></div>
+</section>
+
+<style>
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:14px}
+.card h2{font-size:19px;margin:0 0 8px}.card h3{font-size:16px;margin:0 0 6px}
+.card p{margin:6px 0;color:var(--mute);font-size:15px}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:8px 0}
+.kv div{background:var(--bg);border-radius:10px;padding:8px 10px}.kv small{display:block;color:var(--mute);font-size:13px}.kv b{font-size:20px;white-space:nowrap}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.flist{display:grid;gap:8px}
+.fitem{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);padding-top:8px}
+.fitem span{flex:1}.fitem small{display:block;color:var(--mute)}
+label.f{display:grid;grid-template-columns:1fr 130px;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+label.f:first-of-type{border-top:0}
+label.f small{display:block;color:var(--mute);font-size:13px}
+label.f input,label.f select{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:0 10px;font-size:16px;width:100%}
+label.f input[type=checkbox]{width:28px;height:28px;justify-self:end}
+.tip{font-size:14px;color:var(--mute)}
+</style>
+<section id="t-field" class="tab"><div id="fieldv"></div></section>
+
+<section id="t-setup" class="tab">
+  <div class="card"><h2>Implement</h2>
+    <label class="f"><span>Implement name</span><input data-k="impl" type="text"></label>
+    <label class="f"><span>Working width (m)<small>Full cutting or spreading width</small></span><input data-k="w" type="number" step="0.05" min="0.5" inputmode="decimal"></label>
+    <label class="f"><span>Overlap (m)<small>Passes are spaced at width minus overlap</small></span><input data-k="ov" type="number" step="0.05" min="0" inputmode="decimal"></label>
+    <label class="f"><span>Implement behind phone (m)<small>Where coverage is painted from</small></span><input data-k="back" type="number" step="0.1" min="0" inputmode="decimal"></label>
+  </div>
+  <div class="card"><h2>Guidance</h2>
+    <label class="f"><span>Look-ahead (s)<small>Steers to where you will be; 0 turns it off</small></span><input data-k="la" type="number" step="0.5" min="0" inputmode="decimal"></label>
+    <label class="f"><span>Lightbar step (cm per light)</span><input data-k="sens" type="number" step="1" min="2" inputmode="numeric"></label>
+    <label class="f"><span>Working speed (km/h)<small>For time estimates</small></span><input data-k="kmh" type="number" step="0.5" min="1" inputmode="decimal"></label>
+  </div>
+  <div class="card"><h2>GPS</h2>
+    <label class="f"><span>Ignore fixes worse than (m)<small>When recording the boundary</small></span><input data-k="acc" type="number" step="1" min="2" inputmode="numeric"></label>
+    <label class="f"><span>Simulator<small>Fake GPS with steering buttons, for trying it out</small></span><input data-k="sim" type="checkbox"></label>
+    <p class="tip">iPhone GPS is usually good to about 3–5 m, and it drifts over minutes. Use the shift buttons on the Drive screen to put the line back on your last wheel mark. In iPhone Settings › Privacy › Location Services, set Safari Websites (or this app) to While Using with Precise Location on.</p>
+  </div>
+</section>
+</main>
+<nav class="tabs"><button data-t="drive" class="on">Drive</button><button data-t="field">Field</button><button data-t="setup">Setup</button></nav>
+</div>
+<div id="toast" role="status"></div>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const R=6378137,D=Math.PI/180;
+const LS={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){toast('Could not save (storage full?)')}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
+const DEF={impl:'Slasher',w:6,ov:0.2,back:2.5,la:1,sens:10,kmh:8,acc:10,edge:'c',sim:false};
+let S=Object.assign({},DEF,LS.get('pg.set',{}));
+let fields=LS.get('pg.fields',[]);
+let O=null,poly=null,field=null,grid=null,sess={ab:null,runs:[]};
+let pos=null,B=0,spd=0,acc=null,lastLL=null,prev=null,hAnc=null,dirSign=1,G=null;
+let down=false,curRun=null,lastCov=null,rec=null,pendA=null;
+let watchId=null,simT=null,wl=null,pendSave=false,saveT=0;
+const view={x:0,y:0,s:3,follow:true,hup:false};
+const sim={lat:-35,lon:147,b:0,v:0,st:0};
+const sp=()=>Math.max(0.1,S.w-S.ov);
+const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const f1=v=>(Math.round(v*10)/10).toFixed(1);
+function setO(lat,lon){O={lat,lon,k:Math.cos(lat*D)}}
+const xy=(la,lo)=>[(lo-O.lon)*D*R*O.k,(la-O.lat)*D*R];
+const ll=(x,y)=>[O.lat+y/R/D,O.lon+x/(R*O.k)/D];
+let tT;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tT);tT=setTimeout(()=>t.classList.remove('on'),2600)}
+
+/* ---------- geometry ---------- */
+function areaOf(p){let a=0;for(let i=0,j=p.length-1;i<p.length;j=i++)a+=p[j][0]*p[i][1]-p[i][0]*p[j][1];return Math.abs(a)/2}
+function perOf(p){let d=0;for(let i=0,j=p.length-1;i<p.length;j=i++)d+=Math.hypot(p[i][0]-p[j][0],p[i][1]-p[j][1]);return d}
+function minRect(p){let best=null;for(let i=0;i<p.length;i++){const q=p[(i+1)%p.length],a=Math.atan2(q[1]-p[i][1],q[0]-p[i][0]),c=Math.cos(a),s=Math.sin(a);let x0=1e12,x1=-1e12,y0=1e12,y1=-1e12;for(const[x,y]of p){const u=x*c+y*s,v=-x*s+y*c;if(u<x0)x0=u;if(u>x1)x1=u;if(v<y0)y0=v;if(v>y1)y1=v}const w=x1-x0,h=y1-y0;if(w*h>0&&(!best||w*h<best.A))best={A:w*h,L:Math.max(w,h),W:Math.min(w,h),ang:w>=h?a:a+Math.PI/2}}return best}
+function simplify(pts,tol){if(pts.length<4)return pts;const keep=new Uint8Array(pts.length);keep[0]=keep[pts.length-1]=1;const st=[[0,pts.length-1]];while(st.length){const[a,b]=st.pop();let md=0,mi=-1;const[ax,ay]=pts[a],[bx,by]=pts[b],dx=bx-ax,dy=by-ay,L=Math.hypot(dx,dy)||1e-9;for(let i=a+1;i<b;i++){const d=Math.abs(dx*(ay-pts[i][1])-dy*(ax-pts[i][0]))/L;if(d>md){md=d;mi=i}}if(md>tol){keep[mi]=1;st.push([a,mi],[mi,b])}}return pts.filter((_,i)=>keep[i])}
+
+/* ---------- coverage grid ---------- */
+function buildGrid(){grid=null;if(!poly)return;const c=Math.min(3,Math.max(0.5,Math.sqrt(areaOf(poly)/300000)));let x0=1e12,y0=1e12,x1=-1e12,y1=-1e12;for(const[x,y]of poly){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)}x0-=10;y0-=10;x1+=10;y1+=10;
+ const nx=Math.ceil((x1-x0)/c),ny=Math.ceil((y1-y0)/c),inside=new Uint8Array(nx*ny),cov=new Uint8Array(nx*ny);let nIn=0;
+ for(let j=0;j<ny;j++){const yc=y0+(j+.5)*c,xs=[];for(let i=0,k=poly.length-1;i<poly.length;k=i++){const a=poly[k],b=poly[i];if((a[1]<=yc)!==(b[1]<=yc))xs.push(a[0]+(yc-a[1])/(b[1]-a[1])*(b[0]-a[0]))}xs.sort((a,b)=>a-b);
+  for(let m=0;m+1<xs.length;m+=2){const i0=Math.max(0,Math.ceil((xs[m]-x0)/c-.5)),i1=Math.min(nx-1,Math.floor((xs[m+1]-x0)/c-.5));for(let i=i0;i<=i1;i++){inside[j*nx+i]=1;nIn++}}}
+ grid={x0,y0,c,nx,ny,inside,cov,nIn,nCov:0};
+ for(const r of sess.runs)for(let i=2;i+1<r.p.length;i+=2)mark(r.p[i-2],r.p[i-1],r.p[i],r.p[i+1],r.w/2)}
+function mark(ax,ay,bx,by,hw){const g=grid;if(!g)return;const c=g.c,i0=Math.max(0,Math.floor((Math.min(ax,bx)-hw-g.x0)/c)),i1=Math.min(g.nx-1,Math.floor((Math.max(ax,bx)+hw-g.x0)/c)),j0=Math.max(0,Math.floor((Math.min(ay,by)-hw-g.y0)/c)),j1=Math.min(g.ny-1,Math.floor((Math.max(ay,by)+hw-g.y0)/c));
+ const dx=bx-ax,dy=by-ay,L2=dx*dx+dy*dy||1e-9,h2=hw*hw;
+ for(let j=j0;j<=j1;j++){const yc=g.y0+(j+.5)*c;for(let i=i0;i<=i1;i++){const k=j*g.nx+i;if(g.cov[k])continue;const xc=g.x0+(i+.5)*c;let t=((xc-ax)*dx+(yc-ay)*dy)/L2;t=t<0?0:t>1?1:t;const ex=ax+t*dx-xc,ey=ay+t*dy-yc;if(ex*ex+ey*ey<=h2){g.cov[k]=1;if(g.inside[k])g.nCov++}}}}
+
+/* ---------- guidance line ---------- */
+function autoAB(kind){if(!poly)return;const mr=minRect(poly);if(!mr)return;const a=kind==='across'?mr.ang+Math.PI/2:mr.ang,ux=Math.cos(a),uy=Math.sin(a),nx=-uy,ny=ux;let mn=1e12;for(const[x,y]of poly)mn=Math.min(mn,x*nx+y*ny);const t=mn+sp()/2;sess.ab={ax:nx*t,ay:ny*t,ux,uy,auto:kind};saveSess(true)}
+function passRange(){const ab=sess.ab;if(!poly||!ab)return null;const nx=-ab.uy,ny=ab.ux,s=sp();let a=1e12,b=-1e12;for(const[x,y]of poly){const d=(x-ab.ax)*nx+(y-ab.ay)*ny;a=Math.min(a,d);b=Math.max(b,d)}return[Math.floor(a/s+.5+1e-6),Math.ceil(b/s-.5-1e-6)]}
+function guide(){G=null;const ab=sess.ab;if(!ab||!pos)return;const s=sp(),nx=-ab.uy,ny=ab.ux,fx=Math.sin(B*D),fy=Math.cos(B*D),la=spd>0.3?S.la*spd:0,px=pos.x+fx*la,py=pos.y+fy*la,d=(px-ab.ax)*nx+(py-ab.ay)*ny,pr=passRange();let k=Math.round(d/s);if(pr)k=Math.min(pr[1],Math.max(pr[0],k));const err=d-k*s,along=fx*ab.ux+fy*ab.uy;
+ if(spd>0.3&&Math.abs(along)>0.3)dirSign=along>0?1:-1;G={k,err,right:err*dirSign>0,ang:Math.acos(Math.min(1,Math.abs(along)))/D}}
+
+/* ---------- fixes ---------- */
+function onFix(lat,lon,accm,hdg,speed){acc=accm;if(!O)setO(lat,lon);const[x,y]=xy(lat,lon),now=performance.now();
+ if(pos&&accm>Math.max(30,S.acc*3)){chip();return}
+ if(!pos)pos={x,y};else{const a=S.sim?1:0.7;pos.x+=a*(x-pos.x);pos.y+=a*(y-pos.y)}
+ lastLL=[lat,lon];
+ if(speed!=null&&speed>=0&&!isNaN(speed))spd=speed;else if(prev){const dt=(now-prev.t)/1000;if(dt>0)spd=Math.hypot(pos.x-prev.x,pos.y-prev.y)/dt}
+ prev={x:pos.x,y:pos.y,t:now};
+ if(hdg!=null&&!isNaN(hdg)&&hdg>=0&&spd>0.7){B=hdg;hAnc={x:pos.x,y:pos.y}}
+ else if(!hAnc)hAnc={x:pos.x,y:pos.y};
+ else{const dx=pos.x-hAnc.x,dy=pos.y-hAnc.y;if(dx*dx+dy*dy>2.25){B=(Math.atan2(dx,dy)/D+360)%360;hAnc={x:pos.x,y:pos.y}}}
+ if(rec&&!rec.paused)recPoint();
+ if(down)covPoint();
+ guide();chip();ui();dirty()}
+function recPoint(){if(acc>S.acc)return;const fx=Math.sin(B*D),fy=Math.cos(B*D),side=S.edge==='l'?1:S.edge==='r'?-1:0,o=side*S.w/2,p=[pos.x-fy*o,pos.y+fx*o],l=rec.pts[rec.pts.length-1];
+ if(!l){rec.pts.push(p);return}const d=Math.hypot(p[0]-l[0],p[1]-l[1]);if(d>=1&&spd>0.2){rec.dist+=d;rec.pts.push(p)}}
+function covPoint(){const fx=Math.sin(B*D),fy=Math.cos(B*D),ix=pos.x-fx*S.back,iy=pos.y-fy*S.back,r1=v=>Math.round(v*10)/10;
+ if(!lastCov||!curRun){lastCov=[ix,iy];curRun={w:S.w,p:[r1(ix),r1(iy)]};sess.runs.push(curRun);return}
+ const d=Math.hypot(ix-lastCov[0],iy-lastCov[1]);if(d<0.3)return;
+ if(d>30){curRun={w:S.w,p:[r1(ix),r1(iy)]};sess.runs.push(curRun)}else{mark(lastCov[0],lastCov[1],ix,iy,S.w/2);curRun.p.push(r1(ix),r1(iy))}
+ lastCov=[ix,iy];saveSess()}
+function saveSess(force){if(!field)return;const n=Date.now();if(!force&&n-saveT<4000){pendSave=true;return}saveT=n;pendSave=false;LS.set('pg.sess.'+field.id,sess)}
+setInterval(()=>{if(pendSave)saveSess(true)},5000);
+
+/* ---------- GPS, simulator, screen lock ---------- */
+async function wake(){try{if('wakeLock' in navigator&&!wl){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>{wl=null})}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&(watchId!==null||simT))wake();if(document.visibilityState==='hidden')saveSess(true)});
+function running(){return watchId!==null||simT!==null}
+function startGPS(){stopGPS();if(S.sim){startSim()}else{if(!navigator.geolocation){toast('This browser has no location access');return}
+ watchId=navigator.geolocation.watchPosition(p=>onFix(p.coords.latitude,p.coords.longitude,p.coords.accuracy,p.coords.heading,p.coords.speed),e=>{chip(e.code===1?'Location blocked':'No fix yet','bad');if(e.code===1)toast('Allow location for this site in iPhone Settings')},{enableHighAccuracy:true,maximumAge:0,timeout:20000})}
+ wake();chip()}
+function stopGPS(){if(watchId!==null){navigator.geolocation.clearWatch(watchId);watchId=null}if(simT){clearInterval(simT);simT=null}if(wl){wl.release().catch(()=>{});wl=null}chip()}
+function startSim(){if(poly&&O&&!lastLL){const[la,lo]=ll(poly[0][0],poly[0][1]);sim.lat=la;sim.lon=lo;const mr=minRect(poly);sim.b=mr?(90-mr.ang/D+360)%360:0}
+ else if(lastLL){sim.lat=lastLL[0];sim.lon=lastLL[1];sim.b=B}
+ simT=setInterval(()=>{const dt=.2;sim.b=(sim.b+sim.st*20*dt+360)%360;const m=sim.v*dt,dx=Math.sin(sim.b*D)*m+(Math.random()-.5)*.1,dy=Math.cos(sim.b*D)*m+(Math.random()-.5)*.1;sim.lat+=dy/R/D;sim.lon+=dx/(R*Math.cos(sim.lat*D))/D;onFix(sim.lat,sim.lon,1.5,sim.v>0.2?sim.b:null,sim.v)},200)}
+function chip(txt,cls){const c=$('#gps');c.className='chip';if(txt){c.textContent=txt;c.classList.add(cls);return}
+ if(!running()){c.textContent='Start GPS';return}
+ if(simT){c.textContent='Simulator';c.classList.add('mid');return}
+ if(acc==null){c.textContent='Finding GPS…';return}
+ c.textContent='± '+f1(acc)+' m';c.classList.add(acc<=4?'ok':acc<=10?'mid':'bad')}
+
+/* ---------- fields ---------- */
+function activate(id){const f=fields.find(x=>x.id===id);if(!f)return;saveSess(true);field=f;LS.set('pg.active',id);setO(f.pts[0][0],f.pts[0][1]);poly=f.pts.map(p=>xy(p[0],p[1]));
+ if(lastLL){const[x,y]=xy(lastLL[0],lastLL[1]);pos={x,y};prev=null;hAnc=null}
+ sess=LS.get('pg.sess.'+id,{ab:null,runs:[]});down=false;curRun=null;lastCov=null;pendA=null;buildGrid();if(!sess.ab)autoAB('long');else if(sess.ab.auto)autoAB(sess.ab.auto);
+ fit();guide();ui();renderField();dirty()}
+function deactivate(){saveSess(true);field=null;poly=null;grid=null;sess={ab:null,runs:[]};LS.del('pg.active');down=false;curRun=null;lastCov=null;G=null}
+function startRec(){if(!running())startGPS();deactivate();rec={pts:[],dist:0,paused:false};tab('drive');ui();toast('Drive the lap. Finish when you are back at the start.')}
+function finishRec(){if(!rec||rec.pts.length<3){toast('Need more of the lap first');return}let p=simplify(rec.pts.concat([rec.pts[0]]),0.3);p.pop();const a=areaOf(p);if(a<100){toast('Area too small – keep driving');return}
+ const lls=p.map(q=>ll(q[0],q[1]).map(v=>+v.toFixed(7)));setO(lls[0][0],lls[0][1]);const loc=lls.map(q=>xy(q[0],q[1])),mr=minRect(loc);
+ const f={id:'f'+Date.now().toString(36),name:$('#nName')?.value.trim()||rec.name||'Paddock '+(fields.length+1),pts:lls,area:areaOf(loc),per:perOf(loc),L:mr.L,W:mr.W,created:new Date().toLocaleDateString('en-AU')};
+ fields.push(f);LS.set('pg.fields',fields);rec=null;if(lastLL){const[x,y]=xy(lastLL[0],lastLL[1]);pos={x,y}}activate(f.id);toast('Saved '+f.name+': '+(f.area/1e4).toFixed(2)+' ha')}
+function demoField(){if(!S.sim){S.sim=true;saveSet();syncSetup()}const la=-35,lo=147;setO(la,lo);const a=20*D,c=Math.cos(a),s=Math.sin(a);
+ const raw=[[0,0],[230,0],[238,135],[110,150],[-6,128]].map(([x,y])=>[x*c-y*s,x*s+y*c]),lls=raw.map(q=>ll(q[0],q[1]).map(v=>+v.toFixed(7))),mr=minRect(raw);
+ const f={id:'f'+Date.now().toString(36),name:'Demo paddock',pts:lls,area:areaOf(raw),per:perOf(raw),L:mr.L,W:mr.W,created:new Date().toLocaleDateString('en-AU')};
+ fields.push(f);LS.set('pg.fields',fields);lastLL=null;pos=null;stopGPS();activate(f.id);
+ const ab=sess.ab;let um=1e12;for(const[x,y]of poly)um=Math.min(um,(x-ab.ax)*ab.ux+(y-ab.ay)*ab.uy);const st=ll(ab.ax+ab.ux*(um+8),ab.ay+ab.uy*(um+8));lastLL=[st[0],st[1]];sim.b=(Math.atan2(ab.ux,ab.uy)/D+360)%360;B=sim.b;
+ startGPS();view.follow=true;view.s=2.5;btns();tab('drive');toast('Demo paddock loaded. Set a speed and steer with ◀ ▶')}
+function exportField(){if(!field)return;const g={type:'Feature',properties:{name:field.name,area_ha:+(field.area/1e4).toFixed(3)},geometry:{type:'Polygon',coordinates:[field.pts.concat([field.pts[0]]).map(p=>[p[1],p[0]])]}},txt=JSON.stringify(g);
+ try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'application/geo+json'}));a.download=field.name.replace(/[^\w -]/g,'')+'.geojson';document.body.appendChild(a);a.click();a.remove()}catch(e){navigator.clipboard?.writeText(txt).then(()=>toast('Copied GeoJSON'),()=>{})}}
+
+/* ---------- field screen ---------- */
+const ha=a=>(a/1e4).toFixed(2)+' ha';
+function hm(h){if(!isFinite(h))return'–';const m=Math.round(h*60);return Math.floor(m/60)+'h '+String(m%60).padStart(2,'0')+'m'}
+let delArm=null;
+function renderField(){const v=$('#fieldv');let h='';
+ if(field){const pr=passRange(),n=pr?pr[1]-pr[0]+1:0,km=field.area/sp()/1000,ab=sess.ab,brg=ab?Math.round((Math.atan2(ab.ux,ab.uy)/D+360)%180):null;
+  h+=`<div class="card"><h2>${esc(field.name)}</h2><div class="kv"><div><small>Area</small><b>${ha(field.area)}</b></div><div><small>Acres</small><b>${(field.area/4046.86).toFixed(1)}</b></div><div><small>Perimeter</small><b>${Math.round(field.per)} m</b></div><div><small>Length × width</small><b>${Math.round(field.L)} × ${Math.round(field.W)} m</b></div><div><small>Passes at ${f1(sp())} m</small><b>${n||'–'}</b></div><div><small>Est. time at ${S.kmh} km/h</small><b>${hm(km/S.kmh)}</b></div></div>
+  <h3>Guidance line</h3><p>${ab?(ab.auto==='long'?'Along the long side':ab.auto==='across'?'Across the paddock':'Set with A and B')+`, bearing ${brg}° / ${brg+180}°`:'None set'}</p>
+  <div class="acts"><button data-a="long">Along long side</button><button data-a="across">Across</button><button data-a="clear">Clear coverage</button><button data-a="export">Export GeoJSON</button><button data-a="close">Close field</button></div>
+  <p class="tip">Or drive a straight run and tap Set A at the start and Set B at the end, on the Drive screen.</p></div>`}
+ h+=`<div class="card"><h2>Record a new boundary</h2><p>Drive one lap around the paddock. The gap back to your start point closes on its own.</p>
+  <label class="f"><span>Name</span><input id="nName" type="text" placeholder="Paddock ${fields.length+1}"></label>
+  <label class="f"><span>Implement edge on fence<small>Moves the boundary out by half the implement width</small></span><select id="nEdge"><option value="c">No – centre of tractor</option><option value="l">Left side</option><option value="r">Right side</option></select></label>
+  <div class="acts"><button class="pri" data-a="rec">Start boundary lap</button><button data-a="demo">Try a demo paddock</button></div></div>`;
+ h+=`<div class="card"><h2>Saved paddocks</h2><div class="flist">${fields.length?fields.map(f=>`<div class="fitem"><span><b>${esc(f.name)}</b><small>${ha(f.area)} · ${Math.round(f.L)} × ${Math.round(f.W)} m · ${esc(f.created||'')}</small></span><button data-a="use" data-id="${esc(f.id)}">${field&&field.id===f.id?'In use':'Use'}</button><button class="warn" data-a="del" data-id="${esc(f.id)}">${delArm===f.id?'Tap again':'Delete'}</button></div>`).join(''):'<p>No paddocks yet. Record one, or try the demo.</p>'}</div></div>`;
+ v.innerHTML=h;const e=$('#nEdge');if(e){e.value=S.edge;e.onchange=()=>{S.edge=e.value;saveSet()}}}
+$('#fieldv').addEventListener('click',ev=>{const b=ev.target.closest('button[data-a]');if(!b)return;const a=b.dataset.a,id=b.dataset.id;
+ if(a==='long'||a==='across'){autoAB(a);guide();toast('Guidance line set')}
+ else if(a==='clear'){sess.runs=[];curRun=null;lastCov=null;buildGrid();saveSess(true);toast('Coverage cleared')}
+ else if(a==='export')exportField();
+ else if(a==='close'){deactivate();LS.del('pg.active')}
+ else if(a==='rec')startRec();
+ else if(a==='demo')demoField();
+ else if(a==='use')activate(id);
+ else if(a==='del'){if(delArm!==id){delArm=id;setTimeout(()=>{delArm=null;renderField()},3000)}else{fields=fields.filter(f=>f.id!==id);LS.set('pg.fields',fields);LS.del('pg.sess.'+id);if(field&&field.id===id)deactivate();delArm=null}}
+ renderField();ui();dirty()});
+
+/* ---------- setup ---------- */
+function saveSet(){LS.set('pg.set',S)}
+function syncSetup(){document.querySelectorAll('[data-k]').forEach(i=>{const k=i.dataset.k;if(i.type==='checkbox')i.checked=!!S[k];else i.value=S[k]})}
+document.querySelectorAll('[data-k]').forEach(i=>i.addEventListener('change',()=>{const k=i.dataset.k;if(i.type==='checkbox')S[k]=i.checked;else if(i.type==='number'){const v=parseFloat(i.value);if(isFinite(v)&&v>=0)S[k]=v;else i.value=S[k]}else S[k]=i.value;
+ if(S.ov>=S.w){S.ov=0;i.value=S[k];toast('Overlap must be less than the width')}saveSet();if(k==='sim'&&running())startGPS();if(sess.ab&&sess.ab.auto)autoAB(sess.ab.auto);guide();ui();dirty()}));
+
+/* ---------- drive screen ---------- */
+const leds=$('#leds');leds.innerHTML='<i></i>'.repeat(21);
+function ui(){$('#fname').textContent=field?field.name:rec?'New boundary':'';
+ const L=leds.children;for(const e of L)e.className='';
+ const st=$('#steer'),ps=$('#pass');
+ if(G){const cm=Math.abs(G.err)*100,n=Math.min(10,Math.floor(cm/S.sens));
+  if(n===0){L[10].className='g';st.textContent='On line  '+(cm<1?'0':Math.round(cm))+' cm'}
+  else{for(let i=1;i<=n;i++)L[G.right?10+i:10-i].className=i<=4?'a':'r';st.textContent=(G.right?'Steer right ▶ ':'◀ Steer left ')+(cm>=100?f1(cm/100)+' m':Math.round(cm)+' cm')}
+  const pr=passRange();ps.textContent=pr?'Pass '+(G.k-pr[0]+1)+' of '+(pr[1]-pr[0]+1):'Line '+G.k}
+ else{st.textContent=rec?'Recording boundary':sess.ab?'Waiting for GPS':pendA?'Drive on, then Set B':'No guidance line';ps.textContent=''}
+ $('#recp').hidden=!rec;$('#lb').hidden=!!rec;
+ if(rec){$('#rDist').textContent=Math.round(rec.dist);$('#rPts').textContent=rec.pts.length;$('#rPause').textContent=rec.paused?'Resume':'Pause';const p0=rec.pts[0];$('#rStart').textContent=p0&&pos?Math.round(Math.hypot(pos.x-p0[0],pos.y-p0[1])):'–'}
+ $('#stSpd').textContent=pos?f1(spd*3.6):'–';
+ const pr=G&&passRange();$('#stPass').textContent=G?(pr?G.k-pr[0]+1:G.k):'–';
+ if(grid&&grid.nIn){const fr=grid.nCov/grid.nIn,c2=grid.c*grid.c;$('#stCov').textContent=Math.round(fr*100)+'%';$('#stDone').textContent=(grid.nCov*c2/1e4).toFixed(2);$('#stLeft').textContent=hm((grid.nIn-grid.nCov)*c2/sp()/1000/S.kmh)}
+ else{$('#stCov').textContent='–';$('#stDone').textContent='–';$('#stLeft').textContent='–'}
+ const b=$('#bImp');b.classList.toggle('dn',down);b.innerHTML=down?'Implement down<br><small>painting coverage</small>':'Implement up<br><small>tap to lower</small>';
+ $('#simc').hidden=!(S.sim&&simT);$('#bA').textContent=pendA?'A set':'Set A'}
+$('#bImp').onclick=()=>{down=!down;if(!down){curRun=null;lastCov=null;saveSess(true)}else if(!running())toast('Start GPS first');ui()};
+$('#bA').onclick=()=>{if(!pos)return toast('No GPS position yet');pendA={x:pos.x,y:pos.y};toast('A set. Drive straight at least 20 m, then Set B');ui();dirty()};
+$('#bB').onclick=()=>{if(!pendA)return toast('Set A first');if(!pos)return;const dx=pos.x-pendA.x,dy=pos.y-pendA.y,d=Math.hypot(dx,dy);if(d<20)return toast('Only '+Math.round(d)+' m from A – keep going');sess.ab={ax:pendA.x,ay:pendA.y,ux:dx/d,uy:dy/d,auto:null};pendA=null;saveSess(true);guide();ui();renderField();toast('Guidance line set from A–B');dirty()};
+function nudge(sgn){const ab=sess.ab;if(!ab)return;const m=0.1*sgn*dirSign;ab.ax+=ab.uy*m;ab.ay-=ab.ux*m;ab.auto=null;saveSess(true);guide();ui();dirty();toast('Line shifted 10 cm '+(sgn>0?'right':'left'))}
+$('#nL').onclick=()=>nudge(-1);$('#nR').onclick=()=>nudge(1);
+$('#rPause').onclick=()=>{rec.paused=!rec.paused;ui()};$('#rFin').onclick=finishRec;
+let canArm=false;$('#rCan').onclick=()=>{if(!canArm){canArm=true;$('#rCan').textContent='Tap again to discard';setTimeout(()=>{canArm=false;$('#rCan').textContent='Cancel'},3000);return}rec=null;canArm=false;$('#rCan').textContent='Cancel';ui();dirty()};
+$('#gps').onclick=()=>running()?stopGPS():startGPS();
+function hold(el,v){const on=e=>{e.preventDefault();sim.st=v},off=()=>{sim.st=0};el.addEventListener('pointerdown',on);['pointerup','pointercancel','pointerleave'].forEach(t=>el.addEventListener(t,off))}
+hold($('#sL'),-1);hold($('#sR'),1);
+$('#sV').oninput=e=>{sim.v=+e.target.value/3.6;$('#sVt').textContent=e.target.value+' km/h'};
+function tab(t){document.querySelectorAll('.tab').forEach(s=>s.classList.toggle('on',s.id==='t-'+t));document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));if(t==='field')renderField();if(t==='drive')dirty()}
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>tab(b.dataset.t));
+
+/* ---------- map ---------- */
+const cv=$('#map'),ctx=cv.getContext('2d');let need=true;
+function dirty(){need=true}
+function dark(){const t=document.documentElement.dataset.theme;return t?t==='dark':matchMedia('(prefers-color-scheme: dark)').matches}
+function fit(){if(!poly)return;let x0=1e12,y0=1e12,x1=-1e12,y1=-1e12;for(const[x,y]of poly){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)}const W=cv.clientWidth||300,H=cv.clientHeight||300;view.x=(x0+x1)/2;view.y=(y0+y1)/2;view.s=Math.max(0.2,Math.min(W/(x1-x0),H/(y1-y0))*0.85);view.follow=false;view.hup=false;btns();dirty()}
+function btns(){$('#bFollow').classList.toggle('on',view.follow);$('#bHup').textContent=view.hup?'Head up':'N up';$('#bHup').classList.toggle('on',view.hup)}
+function draw(){const W=cv.clientWidth,H=cv.clientHeight,dpr=window.devicePixelRatio||1;if(!W||!H)return;if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
+ const dk=dark(),C=dk?{bg:'#141a11',fld:'#1f3319',edge:'#8fd16f',cov:'rgba(70,200,90,.38)',ln:'rgba(255,255,255,.28)',txt:'#cfd6c4'}:{bg:'#dfe5d3',fld:'#c6dcae',edge:'#2f6d1f',cov:'rgba(30,140,50,.38)',ln:'rgba(0,0,0,.28)',txt:'#3c4536'};
+ ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle=C.bg;ctx.fillRect(0,0,W,H);
+ if(!O){ctx.fillStyle=C.txt;ctx.font='16px -apple-system,sans-serif';ctx.textAlign='center';ctx.fillText(running()?'Waiting for a GPS fix…':'Tap Start GPS, or try the demo on the Field tab',W/2,H/2);return}
+ if(view.follow&&pos){view.x=pos.x;view.y=pos.y}
+ const s=view.s,rot=view.hup?B*D:0,cx=W/2,cy=view.hup&&view.follow?H*0.64:H/2,px=1/s;
+ ctx.save();ctx.translate(cx,cy);ctx.scale(s,-s);ctx.rotate(rot);ctx.translate(-view.x,-view.y);ctx.lineJoin='round';
+ const pp=()=>{ctx.beginPath();poly.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath()};
+ if(poly){pp();ctx.fillStyle=C.fld;ctx.fill()}
+ ctx.strokeStyle=C.cov;ctx.lineCap='butt';for(const r of sess.runs){if(r.p.length<4)continue;ctx.beginPath();ctx.moveTo(r.p[0],r.p[1]);for(let i=2;i+1<r.p.length;i+=2)ctx.lineTo(r.p[i],r.p[i+1]);ctx.lineWidth=r.w;ctx.stroke()}
+ const ab=sess.ab;if(ab){const sp_=sp(),nx=-ab.uy,ny=ab.ux,rv=Math.hypot(W,H)/2/s,dc=(view.x-ab.ax)*nx+(view.y-ab.ay)*ny,uc=(view.x-ab.ax)*ab.ux+(view.y-ab.ay)*ab.uy;let k0=Math.floor((dc-rv)/sp_),k1=Math.ceil((dc+rv)/sp_);if(k1-k0>400){k0=Math.round(dc/sp_)-200;k1=k0+400}
+  ctx.save();if(poly){pp();ctx.clip()}for(let k=k0;k<=k1;k++){const bx=ab.ax+nx*k*sp_,by=ab.ay+ny*k*sp_,cur=G&&G.k===k;ctx.beginPath();ctx.moveTo(bx+ab.ux*(uc-rv),by+ab.uy*(uc-rv));ctx.lineTo(bx+ab.ux*(uc+rv),by+ab.uy*(uc+rv));ctx.strokeStyle=cur?'#ffd000':C.ln;ctx.lineWidth=(cur?4:1.2)*px;ctx.stroke()}ctx.restore()}
+ if(poly){pp();ctx.strokeStyle=C.edge;ctx.lineWidth=2.5*px;ctx.stroke()}
+ if(rec&&rec.pts.length){ctx.beginPath();rec.pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));if(pos)ctx.lineTo(pos.x,pos.y);ctx.strokeStyle='#e0442b';ctx.lineWidth=3*px;ctx.stroke();const p0=rec.pts[0];ctx.beginPath();ctx.arc(p0[0],p0[1],6*px,0,7);ctx.fillStyle='#e0442b';ctx.fill()}
+ if(pendA){ctx.beginPath();ctx.arc(pendA.x,pendA.y,7*px,0,7);ctx.fillStyle='#ffd000';ctx.fill();ctx.lineWidth=2*px;ctx.strokeStyle='#111';ctx.stroke()}
+ if(pos){ctx.save();ctx.translate(pos.x,pos.y);ctx.rotate(-B*D);const q=Math.max(1,16/(s*4));
+  ctx.fillStyle=down?'#1f7a34':'#555';ctx.fillRect(-S.w/2,-S.back-0.4*q,S.w,0.8*q);ctx.strokeStyle='#111';ctx.lineWidth=1.5*px;ctx.beginPath();ctx.moveTo(0,-S.back);ctx.lineTo(0,-1.2*q);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(0,2.4*q);ctx.lineTo(-1.3*q,-1.4*q);ctx.lineTo(1.3*q,-1.4*q);ctx.closePath();ctx.fillStyle='#ffd000';ctx.fill();ctx.lineWidth=2*px;ctx.stroke();ctx.restore()}
+ ctx.restore();
+ const nice=[1,2,5,10,20,50,100,200,500,1000],m=nice.find(v=>v*s>=70)||1000,bw=m*s;ctx.fillStyle=C.txt;ctx.fillRect(12,H-18,bw,4);ctx.font='13px -apple-system,sans-serif';ctx.textAlign='left';ctx.fillText(m+' m',12,H-24);
+ if(view.hup){ctx.save();ctx.translate(W-30,H-30);ctx.rotate(rot);ctx.fillStyle=C.txt;ctx.textAlign='center';ctx.font='bold 14px -apple-system,sans-serif';ctx.fillText('N',0,-6);ctx.beginPath();ctx.moveTo(0,-2);ctx.lineTo(-5,10);ctx.lineTo(5,10);ctx.closePath();ctx.fill();ctx.restore()}}
+(function loop(){if(need&&$('#t-drive').classList.contains('on')){need=false;draw()}requestAnimationFrame(loop)})();
+new ResizeObserver(dirty).observe(cv);
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',dirty);
+
+const ptr=new Map();let pinch=null;
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);ptr.set(e.pointerId,{x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY});if(ptr.size===2){const[a,b]=[...ptr.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y),s:view.s}}});
+cv.addEventListener('pointermove',e=>{const p=ptr.get(e.pointerId);if(!p)return;const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;
+ if(ptr.size===2&&pinch){const[a,b]=[...ptr.values()];view.s=Math.min(80,Math.max(0.1,pinch.s*Math.hypot(a.x-b.x,a.y-b.y)/pinch.d));dirty();return}
+ if(Math.hypot(e.clientX-p.sx,e.clientY-p.sy)<5)return;if(view.follow){view.follow=false;btns()}
+ const r=view.hup?-B*D:0,wx=dx/view.s,wy=-dy/view.s;view.x-=wx*Math.cos(r)-wy*Math.sin(r);view.y-=wx*Math.sin(r)+wy*Math.cos(r);dirty()});
+['pointerup','pointercancel'].forEach(t=>cv.addEventListener(t,e=>{ptr.delete(e.pointerId);if(ptr.size<2)pinch=null}));
+cv.addEventListener('wheel',e=>{e.preventDefault();view.s=Math.min(80,Math.max(0.1,view.s*(e.deltaY<0?1.15:0.87)));dirty()},{passive:false});
+$('#bIn').onclick=()=>{view.s=Math.min(80,view.s*1.4);dirty()};$('#bOut').onclick=()=>{view.s=Math.max(0.1,view.s/1.4);dirty()};
+$('#bFollow').onclick=()=>{view.follow=!view.follow;if(view.follow&&view.s<2)view.s=4;btns();dirty()};
+$('#bHup').onclick=()=>{view.hup=!view.hup;btns();dirty()};$('#bFit').onclick=fit;
+
+/* ---------- start ---------- */
+syncSetup();const act=LS.get('pg.active',null);if(act&&fields.some(f=>f.id===act))activate(act);ui();chip();btns();
+setInterval(()=>{if(running()){chip();ui()}},1000);
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
+</script>
+</body>
+</html>
